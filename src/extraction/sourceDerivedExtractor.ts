@@ -83,6 +83,7 @@ const TOOL_MATERIALS_PATH = "net/minecraft/world/item/ToolMaterial.java";
 const ARMOR_MATERIALS_PATH = "net/minecraft/world/item/equipment/ArmorMaterials.java";
 const ARMOR_TYPES_PATH = "net/minecraft/world/item/equipment/ArmorType.java";
 const DYE_COLOR_PATH = "net/minecraft/world/item/DyeColor.java";
+const MAP_COLOR_PATH = "net/minecraft/world/level/material/MapColor.java";
 // Reference id classes were introduced in the 26.2 source refactor; older versions
 // register blocks/items with inline string-literal ids and omit some of these files.
 const REFERENCE_ID_PATHS = [
@@ -155,7 +156,8 @@ export class DecompiledSourceExtractor {
       })),
     );
     const dyeSource = await this.readOptional(join(clientRoot, DYE_COLOR_PATH));
-    const dyeColors = dyeSource ? parseDyeColors(dyeSource) : FALLBACK_DYE_COLORS;
+    const mapColorSource = await this.readOptional(join(clientRoot, MAP_COLOR_PATH));
+    const dyeColors = dyeSource ? parseDyeColors(dyeSource, mapColorSource) : FALLBACK_DYE_COLORS;
     const references = buildReferenceIndex(referenceSources, dyeColors);
 
     return { references, dyeColors };
@@ -1341,17 +1343,35 @@ function substituteDyeColor(expression: string, color: DyeColorDefinition | unde
     return expression;
   }
 
-  return expression
-    .replace(/color\.getMapColor\(\)/g, `MapColor.${color.mapColor.toUpperCase()}`)
-    .replace(/color\.getTerracottaColor\(\)/g, `MapColor.${color.terracottaColor.toUpperCase()}`);
+  return (
+    expression
+      .replace(/color\.getMapColor\(\)/g, `MapColor.${color.mapColor.toUpperCase()}`)
+      .replace(/color\.getTerracottaColor\(\)/g, `MapColor.${color.terracottaColor.toUpperCase()}`)
+      // 26.4 moved the per-dye colors into MapColor: `MapColor.DYE_TO_DEFAULT_COLOR.pick(color)`.
+      .replace(/MapColor\.DYE_TO_DEFAULT_COLOR\.pick\(\s*\w+\s*\)/g, `MapColor.${color.mapColor.toUpperCase()}`)
+      .replace(/MapColor\.DYE_TO_TERRACOTTA_COLOR\.pick\(\s*\w+\s*\)/g, `MapColor.${color.terracottaColor.toUpperCase()}`)
+  );
 }
 
 function symbolFromId(id: string): string {
   return id.toUpperCase();
 }
 
-function parseDyeColors(source: string): DyeColorDefinition[] {
+function parseDyeColors(source: string, mapColorSource = ""): DyeColorDefinition[] {
   const colors: DyeColorDefinition[] = [];
+  // 26.4+: WHITE(0, "white") with the colors in MapColor's DYE_TO_*_COLOR collections,
+  // listed in the same DyeColor order.
+  const names = Array.from(source.matchAll(/^\s*[A-Z][A-Z0-9_]*\(\s*\d+\s*,\s*"([^"]+)"\s*\)/gm), (match) => match[1] ?? "");
+  const defaults = parseMapColorCollection(mapColorSource, "DYE_TO_DEFAULT_COLOR");
+  const terracottas = parseMapColorCollection(mapColorSource, "DYE_TO_TERRACOTTA_COLOR");
+  if (names.length === FALLBACK_DYE_COLORS.length && defaults.length === names.length && terracottas.length === names.length) {
+    return names.map((name, index) => ({
+      name,
+      mapColor: constantToId(defaults[index] ?? ""),
+      terracottaColor: constantToId(terracottas[index] ?? ""),
+    }));
+  }
+
   // WHITE(0, "white", 16383998, MapColor.SNOW, MapColor.TERRACOTTA_WHITE, ...)
   const pattern =
     /^\s*[A-Z][A-Z0-9_]*\(\s*\d+\s*,\s*"([^"]+)"\s*,\s*-?\d+\s*,\s*MapColor\.([A-Z0-9_]+)\s*,\s*MapColor\.([A-Z0-9_]+)/gm;
@@ -1367,6 +1387,12 @@ function parseDyeColors(source: string): DyeColorDefinition[] {
   }
 
   return colors.length === FALLBACK_DYE_COLORS.length ? colors : FALLBACK_DYE_COLORS;
+}
+
+// `public static final ColorCollection<MapColor> NAME = new ColorCollection<>(SNOW, COLOR_ORANGE, ...);`
+function parseMapColorCollection(source: string, name: string): string[] {
+  const match = source.match(new RegExp(`\\b${name}\\s*=\\s*new ColorCollection<>\\(([^;]*?)\\);`));
+  return match?.[1] ? Array.from(match[1].matchAll(/\b([A-Z][A-Z0-9_]*)\b/g), (entry) => entry[1] ?? "") : [];
 }
 
 function parseStringLiterals(value: string): string[] {
@@ -1862,7 +1888,15 @@ function extractPropertiesReturn(body: string): string | undefined {
     return undefined;
   }
 
-  const expression = collapseWhitespace(match[1] ?? "");
+  let expression = collapseWhitespace(match[1] ?? "");
+  // 26.4's wallVariant builds a local (`Properties wallProperties = ...ofFullCopy(...)`) and
+  // returns it; resolve the local to its initializer. Later conditional reassignments
+  // (overrideDescription) are skipped: they change no physical property.
+  if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(expression)) {
+    const local = body.match(new RegExp(`[\\w.<>]+\\s+${expression}\\s*=\\s*([^;]+);`));
+    expression = local?.[1] ? collapseWhitespace(local[1]) : expression;
+  }
+
   if (!expression.includes("Properties")) {
     return undefined;
   }

@@ -496,6 +496,88 @@ public class Blocks {
     });
   });
 
+  test("reads 26.4 dye colors from MapColor collections and wall variants built from a local copy", async () => {
+    const root = await createTempClientRoot();
+    await writeReferenceClasses(root);
+    const names = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray"];
+    const allNames = [...names, "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"];
+    await writeJavaFile(
+      root,
+      "net/minecraft/world/item/DyeColor.java",
+      `package net.minecraft.world.item;
+
+public enum DyeColor {
+${allNames.map((name, index) => `   ${name.toUpperCase()}(${index}, "${name}"),`).join("\n")};
+}`,
+    );
+    const defaults = ["QUARTZ", ...allNames.slice(1).map((name) => `COLOR_${name.toUpperCase()}`)];
+    await writeJavaFile(
+      root,
+      "net/minecraft/world/level/material/MapColor.java",
+      `package net.minecraft.world.level.material;
+
+public final class MapColor {
+   public static final ColorCollection<MapColor> DYE_TO_DEFAULT_COLOR = new ColorCollection<>(
+      ${defaults.join(",\n      ")}
+   );
+   public static final ColorCollection<MapColor> DYE_TO_TERRACOTTA_COLOR = new ColorCollection<>(
+      ${allNames.map((name) => `TERRACOTTA_${name.toUpperCase()}`).join(",\n      ")}
+   );
+}`,
+    );
+    await writeJavaFile(
+      root,
+      "net/minecraft/world/level/block/Blocks.java",
+      `package net.minecraft.world.level.block;
+
+public class Blocks {
+   public static final ColorCollection<Block> WOOL = ColorCollection.registerBlocks(
+      BlockItemIds.WOOL,
+      Blocks::register,
+      (var0, p) -> new Block(p),
+      color -> BlockBehaviour.Properties.of().mapColor(MapColor.DYE_TO_DEFAULT_COLOR.pick(color)).strength(0.8F)
+   );
+   public static final ColorCollection<Block> DYED_TERRACOTTA = ColorCollection.registerBlocks(
+      BlockItemIds.DYED_TERRACOTTA,
+      Blocks::register,
+      (var0, p) -> new Block(p),
+      color -> BlockBehaviour.Properties.of().mapColor(MapColor.DYE_TO_TERRACOTTA_COLOR.pick(color)).strength(1.25F, 4.2F)
+   );
+   public static final Block OAK_SIGN = register(
+      "oak_sign", p -> new StandingSignBlock(WoodType.OAK, p), BlockBehaviour.Properties.of().mapColor(MapColor.WOOD).noCollision().strength(1.0F)
+   );
+   public static final Block OAK_WALL_SIGN = register("oak_wall_sign", p -> new WallSignBlock(WoodType.OAK, p), wallVariant(OAK_SIGN, true));
+
+   private static BlockBehaviour.Properties wallVariant(final Block standingBlock, final boolean copyName) {
+      BlockBehaviour.Properties wallProperties = BlockBehaviour.Properties.ofFullCopy(standingBlock).overrideLootTable(standingBlock.getLootTable());
+      if (copyName) {
+         wallProperties = wallProperties.overrideDescription(standingBlock.getDescriptionId());
+      }
+
+      return wallProperties;
+   }
+
+   private static Block register(final Object id, final Object factory, final BlockBehaviour.Properties properties) {
+      return null;
+   }
+}`,
+    );
+
+    const result = await new DecompiledSourceExtractor(createConsoleLogger(false)).extract(root);
+    const find = (id: string) => result.blockProperties.find((entry) => entry.id === id);
+
+    // QUARTZ proves white came from MapColor.java, not the fallback table.
+    expect(find("minecraft:white_wool")?.mapColor).toBe("quartz");
+    expect(find("minecraft:lime_wool")?.mapColor).toBe("color_lime");
+    expect(find("minecraft:red_terracotta")?.mapColor).toBe("terracotta_red");
+    expect(find("minecraft:oak_wall_sign")).toMatchObject({
+      copiedFrom: "minecraft:oak_sign",
+      mapColor: "wood",
+      destroyTime: 1,
+      noCollision: true,
+    });
+  });
+
   test("expands zipMap block families with copied properties, implementations, and defaults", async () => {
     const root = await createTempClientRoot();
     await writeReferenceClasses(root);
