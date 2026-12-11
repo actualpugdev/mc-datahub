@@ -221,7 +221,8 @@ export class TreeFeaturesExtractor {
    * the 4-argument convenience constructor is (name, megaTree, tree, flowers) with chance 0.
    * 26.3 snapshots replaced both with (name, trees, megaTrees, flowers, defaultFeature) where each
    * list is a WeightedList; a 9:1 oak/fancy-oak list is the old tree/secondaryTree pair with
-   * secondaryChance 1/10, so the weighted form maps losslessly onto the same slots.
+   * secondaryChance 1/10, so the weighted form maps losslessly onto the same slots. 26.4 dropped
+   * the name argument, leaving (trees, megaTrees, flowers, defaultFeature).
    */
   private async readGrowers(
     growerPath: string,
@@ -231,9 +232,10 @@ export class TreeFeaturesExtractor {
     const source = await readFile(growerPath, "utf8");
     const growers = new Map<string, ParsedGrower>();
 
-    for (const match of source.matchAll(/new TreeGrower\(([\s\S]*?)\);/g)) {
-      const args = match[1]!;
-      const name = args.match(/"([a-z0-9_]+)"/)?.[1];
+    for (const match of source.matchAll(/(?:TreeGrower (\w+) = )?new TreeGrower\(([\s\S]*?)\);/g)) {
+      const args = match[2]!;
+      // 26.4 dropped the name argument; the static field (`OAK`) still names it.
+      const name = args.match(/"([a-z0-9_]+)"/)?.[1] ?? match[1]?.toLowerCase();
       if (!name) {
         continue;
       }
