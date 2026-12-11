@@ -149,7 +149,7 @@ function readEffects(raw: Record<string, JsonValue>): BiomeEffectColors {
 
 const NETHER_KEYS = new Set(["nether_wastes", "crimson_forest", "warped_forest", "soul_sand_valley", "basalt_deltas"]);
 const END_KEYS = new Set(["the_end", "end_highlands", "end_midlands", "end_barrens", "small_end_islands", "the_void"]);
-const UNDERGROUND_OVERWORLD_KEYS = new Set(["deep_dark", "dripstone_caves", "lush_caves", "sulfur_caves"]);
+const UNDERGROUND_OVERWORLD_KEYS = new Set(["deep_dark", "dripstone_caves", "lush_caves", "sulfur_caves", "ice_caves"]);
 const SPECIAL_KEYS = new Set(["the_void"]);
 
 function deriveDimension(key: string, tags: string[]): BiomeDefinition["dimension"] {
